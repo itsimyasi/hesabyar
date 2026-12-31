@@ -191,74 +191,83 @@ export function parseIranianBankSms(rawText: string, sender = ''): ParsedBankSms
   let detectedDirection = false;
 
   const balanceLineRegex = /(?:مانده|موجودی|باقی\s*مانده|balance)/i;
-  const incomeLineRegex = /(?:واریز|افزایش|بستانکار|دریافت|واریزی|انتقال\s*به\s*حساب\s*شما|credit)/i;
-  const expenseLineRegex = /(?:برداشت|کسر|بدهکار|خرید|پرداخت|انتقال\s*وجه|کارمزد|debit)/i;
+  const incomeLineRegex = /(?:واریز|افزایش|بستانکار|دریافت|واریزی|انتقال\s*به\s*حساب\s*شما|نشست|اضافه\s*شد|وارد\s*حساب|credit)/i;
+  const expenseLineRegex = /(?:برداشت|کسر|بدهکار|خرید|پرداخت|انتقال\s*وجه|کارمزد|پرید|کم\s*شد|خارج\s*شد|انتقال\s*پل|انتقال\s*پایا|انتقال\s*ساتنا|debit)/i;
+  const accountOrMetaLineRegex =
+    /^(?:(?:شماره\s*)?(?:حساب|کارت|شبا|پیگیری|مرجع|تلفن|کد\s*پیگیری)|\d+(?:[.\-/]\d+){2,}|IR\d{10,}|\d{4}[-*\s]\d{4}[-*\s])/i;
 
-  const numRegex = /([+-]?\s*\d{1,3}(?:[,،]\d{3})+|[+-]?\s*\d{4,})\s*([+-]?)/g;
+  // Match signed or formatted numbers, avoiding numbers embedded inside dotted account IDs (e.g. 100.200.12345678.1)
+  const signedOrFormattedRegex = /(?<![.\d/:-])([+-]\s*\d{1,3}(?:[,،]\d{3})+|[+-]\s*\d{4,}|\d{1,3}(?:[,،]\d{3})+\s*[+-]?)(?![.\d/:-])/g;
+  const bareNumberRegex = /(?<![.\d/:-])([+-]?\s*\d{4,})\s*([+-]?)(?![.\d/:-])/g;
 
   // Pass 1: Extract balance line(s)
   for (const line of lines) {
     if (balanceLineRegex.test(line)) {
-      const matches = [...line.matchAll(numRegex)];
+      const afterBal = line.split(balanceLineRegex).slice(1).join(' ') || line;
+      const matches = [...afterBal.matchAll(signedOrFormattedRegex), ...afterBal.matchAll(bareNumberRegex)];
       for (const m of matches) {
         const val = parseFormattedNumber(m[1].replace(/[+-]/g, ''));
         if (val >= 100) {
-          reportedBalanceToman = toToman(val, line, text);
+          reportedBalanceToman = toToman(val, afterBal, text);
           break;
         }
       }
     }
   }
 
-  // Pass 2: Extract transaction amount & direction from non-balance lines
-  for (const line of lines) {
-    if (balanceLineRegex.test(line) && !incomeLineRegex.test(line) && !expenseLineRegex.test(line)) {
-      continue;
-    }
+  // Helper to scan candidate lines with a given regex (preferring signed/comma-formatted amounts first)
+  const scanLinesForAmount = (regex: RegExp): boolean => {
+    for (const line of lines) {
+      if (balanceLineRegex.test(line) && !incomeLineRegex.test(line) && !expenseLineRegex.test(line)) {
+        continue;
+      }
+      if (accountOrMetaLineRegex.test(line) && !/(?:مبلغ|واریز|برداشت|انتقال|خرید)/.test(line)) {
+        continue;
+      }
 
-    // Check explicit direction keywords
-    if (incomeLineRegex.test(line)) {
-      kind = 'income';
-      detectedDirection = true;
-    } else if (expenseLineRegex.test(line)) {
-      kind = 'expense';
-      detectedDirection = true;
-    }
+      const beforeBalance = line.split(balanceLineRegex)[0];
+      const matches = [...beforeBalance.matchAll(regex)];
 
-    // Skip account/card number lines (e.g. "حساب: 10.123456" or "کارت: 6219-8619-...")
-    if (/^(?:شماره\s*)?(?:حساب|کارت|شبا|پیگیری|مرجع|تلفن)/i.test(line) && !/(?:مبلغ|واریز|برداشت|انتقال|خرید)/.test(line)) {
-      continue;
-    }
+      for (const m of matches) {
+        const fullMatch = m[0];
+        const rawToken = m[1];
+        const trailingSign = m[2] || '';
+        const digitsOnly = rawToken.replace(/[^\d]/g, '');
+        if (digitsOnly.length < 4 || digitsOnly.length > 13) continue;
+        if (/^140\d$/.test(digitsOnly) || /^202\d$/.test(digitsOnly)) continue;
 
-    // Remove balance part if inline on same line (e.g. "برداشت 5,000,000 ریال مانده 20,000,000 ریال")
-    const beforeBalance = line.split(balanceLineRegex)[0];
-    const matches = [...beforeBalance.matchAll(numRegex)];
-
-    for (const m of matches) {
-      const rawToken = m[1];
-      const trailingSign = m[2];
-      // Ignore dates like 1405/10/10 or times or very long tracking IDs (> 13 digits)
-      const digitsOnly = rawToken.replace(/[^\d]/g, '');
-      if (digitsOnly.length < 4 || digitsOnly.length > 13) continue;
-      if (/^140\d$/.test(digitsOnly) || /^202\d$/.test(digitsOnly)) continue;
-
-      if (!detectedDirection) {
-        if (rawToken.includes('+') || trailingSign === '+') {
+        if (incomeLineRegex.test(line)) {
           kind = 'income';
           detectedDirection = true;
-        } else if (rawToken.includes('-') || trailingSign === '-') {
+        } else if (expenseLineRegex.test(line)) {
           kind = 'expense';
           detectedDirection = true;
         }
-      }
 
-      const val = parseFormattedNumber(digitsOnly);
-      if (val >= 1000) {
-        txAmountToman = toToman(val, beforeBalance, text);
-        break;
+        if (!detectedDirection) {
+          if (fullMatch.includes('+') || trailingSign === '+') {
+            kind = 'income';
+            detectedDirection = true;
+          } else if (fullMatch.includes('-') || trailingSign === '-') {
+            kind = 'expense';
+            detectedDirection = true;
+          }
+        }
+
+        const val = parseFormattedNumber(digitsOnly);
+        if (val >= 1000) {
+          txAmountToman = toToman(val, beforeBalance, text);
+          return true;
+        }
       }
     }
-    if (txAmountToman > 0) break;
+    return false;
+  };
+
+  // Pass 2a: Prefer explicitly signed (+/-) or comma-formatted amounts (e.g. +1,953,250 or 500,000)
+  if (!scanLinesForAmount(signedOrFormattedRegex)) {
+    // Pass 2b: Fall back to bare 4+ digit amounts on non-account lines
+    scanLinesForAmount(bareNumberRegex);
   }
 
   // Global direction check if still uncertain
