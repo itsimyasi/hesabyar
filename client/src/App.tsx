@@ -16,6 +16,8 @@ import {
   LogOut,
   Loader2,
   RefreshCw,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import type {
   Account,
@@ -75,6 +77,28 @@ export default function App() {
   const [year, setYear] = useState<number>(todayJ.jy);
   const [month, setMonth] = useState<number>(todayJ.jm);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    if (typeof window === 'undefined') return 'dark';
+    const q = new URLSearchParams(window.location.search).get('theme');
+    if (q === 'light' || q === 'dark') return q;
+    return localStorage.getItem('hesabyar_theme') === 'light' ? 'light' : 'dark';
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'light') {
+      root.classList.remove('dark');
+      root.classList.add('light');
+    } else {
+      root.classList.remove('light');
+      root.classList.add('dark');
+    }
+    localStorage.setItem('hesabyar_theme', theme);
+  }, [theme]);
+
+  function toggleTheme() {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }
 
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -451,6 +475,15 @@ export default function App() {
                 </button>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-amber-400 hover:text-amber-300 transition cursor-pointer"
+              title={theme === 'dark' ? 'تغییر به تم روشن ملایم' : 'تغییر به تم تاریک'}
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4 text-indigo-400" />}
+            </button>
 
             <button
               onClick={() => {

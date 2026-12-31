@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Account, AccountType, Currency, Transaction } from '../../../shared/types';
-import { formatCurrency, formatToman, toPersianDigits } from '../../../shared/jalali';
+import { formatCurrency, formatToman, toEnglishDigits, toPersianDigits } from '../../../shared/jalali';
 import { api } from '../api';
 
 interface Props {
@@ -33,9 +33,10 @@ export const AccountsView: React.FC<Props> = ({ accounts, onRefresh, onOpenTrans
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Edit account inline state (adjust live current balance directly!)
+  // Edit account inline state (adjust live current balance & currency directly!)
   const [editingAccId, setEditingAccId] = useState<number | null>(null);
   const [editName, setEditName] = useState('');
+  const [editCurrency, setEditCurrency] = useState<Currency>('IRT');
   const [editCurrentBalance, setEditCurrentBalance] = useState('');
 
   // Per-account flow inspector
@@ -66,11 +67,12 @@ export const AccountsView: React.FC<Props> = ({ accounts, onRefresh, onOpenTrans
     setSaving(true);
     setError(null);
     try {
+      const cleanInit = Number(toEnglishDigits(initialBalance).replace(/[,،\s]/g, '')) || 0;
       await api.createAccount({
         name: name.trim(),
         type,
         currency,
-        initial_balance: Number(initialBalance) || 0,
+        initial_balance: cleanInit,
         color: currency === 'IRT' ? '#10b981' : '#06b6d4',
       });
       setName('');
@@ -85,9 +87,11 @@ export const AccountsView: React.FC<Props> = ({ accounts, onRefresh, onOpenTrans
 
   async function handleSaveEdit(id: number) {
     if (!editName.trim()) return;
-    const parsedBal = Number(editCurrentBalance);
+    const cleaned = toEnglishDigits(editCurrentBalance).replace(/[,،\s]/g, '');
+    const parsedBal = cleaned === '' ? NaN : Number(cleaned);
     await api.updateAccount(id, {
       name: editName.trim(),
+      currency: editCurrency,
       ...(Number.isFinite(parsedBal) ? { current_balance: parsedBal } : {}),
     });
     setEditingAccId(null);
@@ -209,6 +213,7 @@ export const AccountsView: React.FC<Props> = ({ accounts, onRefresh, onOpenTrans
                       } else {
                         setEditingAccId(acc.id);
                         setEditName(acc.name);
+                        setEditCurrency(acc.currency);
                         setEditCurrentBalance(String(acc.balance));
                       }
                     }}
@@ -240,16 +245,29 @@ export const AccountsView: React.FC<Props> = ({ accounts, onRefresh, onOpenTrans
                 {isEditing ? (
                   <div className="mt-3 pt-2.5 border-t border-slate-800 space-y-2">
                     <label className="block text-[11px] text-indigo-300">
-                      موجودی فعلی واقعی ({acc.currency === 'IRT' ? 'تومان' : acc.currency}):
+                      موجودی فعلی واقعی و واحد ارز ({editCurrency === 'IRT' ? 'تومان' : editCurrency}):
                     </label>
                     <div className="flex items-center gap-1.5">
                       <input
-                        type="number"
-                        step="any"
+                        type="text"
+                        inputMode="decimal"
+                        dir="ltr"
                         value={editCurrentBalance}
                         onChange={(e) => setEditCurrentBalance(e.target.value)}
+                        placeholder={editCurrency === 'IRT' ? 'مثلاً 5000000' : 'مثلاً 250.5'}
                         className="flex-1 bg-slate-950 border border-indigo-400/60 rounded-lg px-2.5 py-1.5 text-xs text-white tabular-nums outline-none"
                       />
+                      <select
+                        value={editCurrency}
+                        onChange={(e) => setEditCurrency(e.target.value as Currency)}
+                        className="bg-slate-950 border border-cyan-500/50 rounded-lg px-2 py-1.5 text-xs text-cyan-300 font-bold outline-none"
+                      >
+                        <option value="IRT">تومان</option>
+                        <option value="USD">USD</option>
+                        <option value="USDT">USDT</option>
+                        <option value="TON">TON</option>
+                        <option value="TRX">TRX</option>
+                      </select>
                       <button
                         type="button"
                         onClick={() => void handleSaveEdit(acc.id)}
@@ -275,6 +293,7 @@ export const AccountsView: React.FC<Props> = ({ accounts, onRefresh, onOpenTrans
                       onClick={() => {
                         setEditingAccId(acc.id);
                         setEditName(acc.name);
+                        setEditCurrency(acc.currency);
                         setEditCurrentBalance(String(acc.balance));
                       }}
                       className="text-slate-400 hover:text-emerald-300 cursor-pointer"
@@ -388,7 +407,13 @@ export const AccountsView: React.FC<Props> = ({ accounts, onRefresh, onOpenTrans
           />
           <select
             value={type}
-            onChange={(e) => setType(e.target.value as AccountType)}
+            onChange={(e) => {
+              const nextType = e.target.value as AccountType;
+              setType(nextType);
+              if (nextType === 'usd_wallet') setCurrency('USD');
+              else if (nextType === 'crypto_wallet') setCurrency('USDT');
+              else setCurrency('IRT');
+            }}
             className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-slate-200 outline-none"
           >
             <option value="bank">کارت / حساب بانکی</option>
@@ -407,14 +432,20 @@ export const AccountsView: React.FC<Props> = ({ accounts, onRefresh, onOpenTrans
             <option value="TON">تون (TON)</option>
             <option value="TRX">ترون (TRX)</option>
           </select>
-          <input
-            type="number"
-            step="any"
-            value={initialBalance}
-            onChange={(e) => setInitialBalance(e.target.value)}
-            placeholder="موجودی فعلی حساب"
-            className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white tabular-nums outline-none"
-          />
+          <div className="relative">
+            <input
+              type="text"
+              inputMode="decimal"
+              dir="ltr"
+              value={initialBalance}
+              onChange={(e) => setInitialBalance(e.target.value)}
+              placeholder={currency === 'IRT' ? 'موجودی (تومان)' : `موجودی (${currency})`}
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 pl-14 text-xs text-white tabular-nums outline-none"
+            />
+            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-cyan-400 pointer-events-none">
+              {currency === 'IRT' ? 'تومان' : currency}
+            </span>
+          </div>
         </div>
         {error && <div className="text-xs text-rose-400">{error}</div>}
         <div className="flex justify-end">
