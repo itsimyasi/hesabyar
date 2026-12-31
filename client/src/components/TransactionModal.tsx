@@ -201,7 +201,7 @@ export const TransactionModal: React.FC<Props> = ({
               }`}
             >
               <ArrowLeftRight className="w-4 h-4" />
-              انتقال / تبدیل ارز
+              واریز به خود / تبدیل ارز
             </button>
           </div>
 

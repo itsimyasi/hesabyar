@@ -39,14 +39,14 @@ const KNOWN_BANKS: Array<{ name: string; keywords: string[] }> = [
   { name: 'پست بانک', keywords: ['پست بانک', 'postbank'] },
 ];
 
-function detectBankName(sender: string, text: string): string {
+function detectKnownBank(sender: string, text: string): string | null {
   const combined = `${sender} ${text}`.toLowerCase();
   for (const bank of KNOWN_BANKS) {
     if (bank.keywords.some((k) => combined.includes(k))) {
       return bank.name;
     }
   }
-  return sender.trim() || 'بانک';
+  return null;
 }
 
 function matchBankToAccount(accounts: Account[], bankName: string, sender: string, text: string): Account | null {
@@ -101,6 +101,41 @@ function isTomanContext(segment: string, fullText: string): boolean {
 function toToman(rawNumber: number, segment: string, fullText: string): number {
   if (rawNumber <= 0) return 0;
   return isTomanContext(segment, fullText) ? Math.round(rawNumber) : Math.round(rawNumber / 10);
+}
+
+/**
+ * Strip phone numbers (+989..., 09...), 16-digit card numbers, Sheba/IBAN,
+ * dotted account IDs, dates/times, and tracking codes BEFORE scanning for amounts
+ * so a phone number like +989123456789 is NEVER misread as ~99 Billion Toman!
+ */
+function sanitizeLineForAmountScan(line: string): string {
+  return line
+    // International & Iranian phone numbers (+989..., 00989..., 989..., 09..., +9821..., 021...)
+    .replace(/(?:\+|00)?98[\s-]?9\d{9}\b/g, ' ')
+    .replace(/(?:\+|00)98[\s-]?\d{8,10}\b/g, ' ')
+    .replace(/\b09\d{9}\b/g, ' ')
+    .replace(/\b0[1-8]\d{9}\b/g, ' ')
+    // IBAN / Sheba
+    .replace(/\bIR\d{18,26}\b/gi, ' ')
+    // 16-digit card numbers (plain, dashed, spaced, or masked)
+    .replace(/\b\d{4}[\s\-*]+\d{2,4}[\s\-*]+\d{2,4}[\s\-*]+\d{4}\b/g, ' ')
+    .replace(/\b\d{16}\b/g, ' ')
+    // Dotted account numbers (e.g. 100.200.12345678.1 or 10.12345678.1)
+    .replace(/\b\d+(?:\.\d+){2,}\b/g, ' ')
+    // Dates & timestamps (1405/10/10, 1405.10.10, 10/10_13:23, 23:30:12)
+    .replace(/\b\d{2,4}[/.-]\d{1,2}[/.-]\d{1,2}\b/g, ' ')
+    .replace(/\b\d{1,2}[/_-]\d{1,2}[_\s-]\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ')
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ')
+    // Explicit tracking/reference/support phone labels
+    .replace(/(?:شماره\s*پیگیری|کد\s*پیگیری|شماره\s*مرجع|شماره\s*تماس|پشتیبانی|تلفن|پیگیری|مرجع)\s*:?\s*[\d\-+]+/gi, ' ');
+}
+
+function looksLikePhoneNumber(digits: string): boolean {
+  if (/^989\d{9}$/.test(digits)) return true; // 989xxxxxxxxx (12 digits)
+  if (/^00989\d{9}$/.test(digits)) return true;
+  if (/^09\d{9}$/.test(digits)) return true;
+  if (/^98\d{10}$/.test(digits)) return true;
+  return false;
 }
 
 export function suggestCategoryAndScopeFromNote(
@@ -158,25 +193,49 @@ export function suggestCategoryAndScopeFromNote(
 export function parseIranianBankSms(rawText: string, sender = ''): ParsedBankSms {
   const accounts = listAccounts();
   const text = toEnglishDigits(rawText).trim();
-  const bankName = detectBankName(sender, text);
+  const knownBank = detectKnownBank(sender, text);
+  const bankName = knownBank || sender.trim() || 'بانک';
   const matchedAccount = matchBankToAccount(accounts, bankName, sender, text);
 
-  // Immediately skip OTP / dynamic password / login code messages (unless they clearly contain deposit/withdrawal)
-  const otpRegex = /(?:رمز\s*(?:پویا|دوم|یکبار\s*مصرف|ورود)|کد\s*(?:تایید|ورود|فعالسازی|اعتبارسنجی)|محرمانه|otp|verification\s*code)/i;
-  const strongTxRegex = /(?:واریز|برداشت|مانده|موجودی|بستانکار|بدهکار|انتقال\s*وجه)/i;
-  if (otpRegex.test(text) && !strongTxRegex.test(text)) {
-    return {
-      bank_name: bankName,
-      kind: 'expense',
-      scope: 'personal',
-      amount_toman: 0,
-      reported_balance_toman: null,
-      account_id: matchedAccount?.id ?? null,
-      category_id: null,
-      title: '',
-      date_iso: getTodayIso(),
-      is_bank_transaction: false,
-    };
+  const rejected = (): ParsedBankSms => ({
+    bank_name: bankName,
+    kind: 'expense',
+    scope: 'personal',
+    amount_toman: 0,
+    reported_balance_toman: null,
+    account_id: matchedAccount?.id ?? null,
+    category_id: null,
+    title: '',
+    date_iso: getTodayIso(),
+    is_bank_transaction: false,
+  });
+
+  const balanceLineRegex = /(?:مانده|موجودی|باقی\s*مانده|balance)/i;
+  const currencyWordRegex = /(?:ریال|تومان|تومن|\bIRR\b|\bRIAL\b)/i;
+  const incomeLineRegex = /(?:واریز|افزایش|بستانکار|دریافت|واریزی|انتقال\s*به\s*حساب\s*شما|نشست|اضافه\s*شد|وارد\s*حساب|credit)/i;
+  const expenseLineRegex = /(?:برداشت|کسر|بدهکار|خرید|پرداخت|انتقال\s*وجه|کارمزد|پرید|کم\s*شد|خارج\s*شد|انتقال\s*پل|انتقال\s*پایا|انتقال\s*ساتنا|debit)/i;
+  const anyTxVerbRegex = /(?:واریز|برداشت|بستانکار|بدهکار|خرید|پرداخت|انتقال\s*(?:وجه|پل|پایا|ساتنا|به\s*حساب)|کارمزد|پرید|نشست|مبلغ)/i;
+
+  // Gate 1: Reject missed calls, telecom notices, OTP/login codes, ads
+  const nonBankNoiseRegex =
+    /(?:تماس\s*(?:از\s*دست\s*رفته|بی\s*پاسخ|ناموفق|ورودی)|missed\s*call|در\s*دسترس\s*(?:قرار\s*گرفت|است)|پیام\s*صوتی|بسته\s*اینترنت|شارژ\s*سیم|مشترک\s*گرامی|همراه\s*اول|ایرانسل|رایتل|رمز\s*(?:پویا|دوم|یکبار\s*مصرف|ورود)|کد\s*(?:تایید|ورود|فعالسازی|اعتبارسنجی)|محرمانه|\botp\b|verification\s*code)/i;
+  const strongBankProof = balanceLineRegex.test(text) && anyTxVerbRegex.test(text);
+  if (nonBankNoiseRegex.test(text) && !strongBankProof) {
+    return rejected();
+  }
+
+  // Gate 2: Require real banking/financial evidence so personal SMSes from contacts are NEVER ingested!
+  const hasCurrencyWord = currencyWordRegex.test(text);
+  const hasBalanceWord = balanceLineRegex.test(text);
+  const hasKnownBankAndTx = Boolean(knownBank) && (anyTxVerbRegex.test(text) || hasBalanceWord);
+  if (!hasCurrencyWord && !hasBalanceWord && !hasKnownBankAndTx) {
+    return rejected();
+  }
+
+  // If sender looks like a personal mobile number (+989... / 09...) and there is NO bank name AND NO balance word, reject!
+  const senderDigits = toEnglishDigits(sender).replace(/[^\d]/g, '');
+  if (looksLikePhoneNumber(senderDigits) && !knownBank && !hasBalanceWord) {
+    return rejected();
   }
 
   // Split into lines so we never confuse "مانده/موجودی" with transaction amount
@@ -190,23 +249,31 @@ export function parseIranianBankSms(rawText: string, sender = ''): ParsedBankSms
   let kind: TransactionKind = 'expense';
   let detectedDirection = false;
 
-  const balanceLineRegex = /(?:مانده|موجودی|باقی\s*مانده|balance)/i;
-  const incomeLineRegex = /(?:واریز|افزایش|بستانکار|دریافت|واریزی|انتقال\s*به\s*حساب\s*شما|نشست|اضافه\s*شد|وارد\s*حساب|credit)/i;
-  const expenseLineRegex = /(?:برداشت|کسر|بدهکار|خرید|پرداخت|انتقال\s*وجه|کارمزد|پرید|کم\s*شد|خارج\s*شد|انتقال\s*پل|انتقال\s*پایا|انتقال\s*ساتنا|debit)/i;
   const accountOrMetaLineRegex =
-    /^(?:(?:شماره\s*)?(?:حساب|کارت|شبا|پیگیری|مرجع|تلفن|کد\s*پیگیری)|\d+(?:[.\-/]\d+){2,}|IR\d{10,}|\d{4}[-*\s]\d{4}[-*\s])/i;
+    /^(?:(?:شماره\s*)?(?:حساب|کارت|شبا|پیگیری|مرجع|تلفن|کد\s*پیگیری|پشتیبانی)|\d+(?:[.\-/]\d+){2,}|IR\d{10,}|\d{4}[-*\s]\d{4}[-*\s])/i;
 
-  // Match signed or formatted numbers, avoiding numbers embedded inside dotted account IDs (e.g. 100.200.12345678.1)
-  const signedOrFormattedRegex = /(?<![.\d/:-])([+-]\s*\d{1,3}(?:[,،]\d{3})+|[+-]\s*\d{4,}|\d{1,3}(?:[,،]\d{3})+\s*[+-]?)(?![.\d/:-])/g;
-  const bareNumberRegex = /(?<![.\d/:-])([+-]?\s*\d{4,})\s*([+-]?)(?![.\d/:-])/g;
+  // Tier 1: Amount explicitly paired with currency unit (e.g. "81,000,000 ریال" or "500,000 تومان")
+  const currencyAmountRegex = /([+-]?\s*\d{1,3}(?:[,،]\d{3})+|[+-]?\s*\d{4,11})\s*(?:ریال|تومان|تومن|\bIRR\b|\bRIAL\b)/gi;
+  // Tier 2: Signed comma-formatted or signed standalone amount (after phone numbers stripped!)
+  const signedFormattedRegex = /(?<![.\d/:-])([+-]\s*\d{1,3}(?:[,،]\d{3})+|\d{1,3}(?:[,،]\d{3})+\s*[+-])(?![.\d/:-])/g;
+  // Tier 3: Comma-formatted amount (e.g. 1,953,250 or 500,000)
+  const commaFormattedRegex = /(?<![.\d/:-])([+-]?\s*\d{1,3}(?:[,،]\d{3})+)\s*([+-]?)(?![.\d/:-])/g;
+  // Tier 4: Bare number ONLY on explicit tx-keyword lines
+  const bareAmountRegex = /(?<![.\d/:-])([+-]?\s*\d{4,11})\s*([+-]?)(?![.\d/:-])/g;
 
   // Pass 1: Extract balance line(s)
   for (const line of lines) {
     if (balanceLineRegex.test(line)) {
-      const afterBal = line.split(balanceLineRegex).slice(1).join(' ') || line;
-      const matches = [...afterBal.matchAll(signedOrFormattedRegex), ...afterBal.matchAll(bareNumberRegex)];
+      const afterBal = sanitizeLineForAmountScan(line.split(balanceLineRegex).slice(1).join(' ') || line);
+      const matches = [
+        ...afterBal.matchAll(currencyAmountRegex),
+        ...afterBal.matchAll(commaFormattedRegex),
+        ...afterBal.matchAll(bareAmountRegex),
+      ];
       for (const m of matches) {
-        const val = parseFormattedNumber(m[1].replace(/[+-]/g, ''));
+        const digitsOnly = m[1].replace(/[^\d]/g, '');
+        if (looksLikePhoneNumber(digitsOnly)) continue;
+        const val = parseFormattedNumber(digitsOnly);
         if (val >= 100) {
           reportedBalanceToman = toToman(val, afterBal, text);
           break;
@@ -215,17 +282,21 @@ export function parseIranianBankSms(rawText: string, sender = ''): ParsedBankSms
     }
   }
 
-  // Helper to scan candidate lines with a given regex (preferring signed/comma-formatted amounts first)
-  const scanLinesForAmount = (regex: RegExp): boolean => {
+  // Helper to scan candidate lines with a given regex
+  const scanLinesForAmount = (regex: RegExp, requireTxKeywordOnLine = false): boolean => {
     for (const line of lines) {
       if (balanceLineRegex.test(line) && !incomeLineRegex.test(line) && !expenseLineRegex.test(line)) {
         continue;
       }
-      if (accountOrMetaLineRegex.test(line) && !/(?:مبلغ|واریز|برداشت|انتقال|خرید)/.test(line)) {
+      if (accountOrMetaLineRegex.test(line) && !anyTxVerbRegex.test(line) && !currencyWordRegex.test(line)) {
+        continue;
+      }
+      if (requireTxKeywordOnLine && !anyTxVerbRegex.test(line) && !/^[+-]\s*\d/.test(line)) {
         continue;
       }
 
-      const beforeBalance = line.split(balanceLineRegex)[0];
+      const beforeBalanceRaw = line.split(balanceLineRegex)[0];
+      const beforeBalance = sanitizeLineForAmountScan(beforeBalanceRaw);
       const matches = [...beforeBalance.matchAll(regex)];
 
       for (const m of matches) {
@@ -233,7 +304,8 @@ export function parseIranianBankSms(rawText: string, sender = ''): ParsedBankSms
         const rawToken = m[1];
         const trailingSign = m[2] || '';
         const digitsOnly = rawToken.replace(/[^\d]/g, '');
-        if (digitsOnly.length < 4 || digitsOnly.length > 13) continue;
+        if (digitsOnly.length < 4 || digitsOnly.length > 11) continue;
+        if (looksLikePhoneNumber(digitsOnly)) continue;
         if (/^140\d$/.test(digitsOnly) || /^202\d$/.test(digitsOnly)) continue;
 
         if (incomeLineRegex.test(line)) {
@@ -256,7 +328,7 @@ export function parseIranianBankSms(rawText: string, sender = ''): ParsedBankSms
 
         const val = parseFormattedNumber(digitsOnly);
         if (val >= 1000) {
-          txAmountToman = toToman(val, beforeBalance, text);
+          txAmountToman = toToman(val, beforeBalanceRaw, text);
           return true;
         }
       }
@@ -264,16 +336,23 @@ export function parseIranianBankSms(rawText: string, sender = ''): ParsedBankSms
     return false;
   };
 
-  // Pass 2a: Prefer explicitly signed (+/-) or comma-formatted amounts (e.g. +1,953,250 or 500,000)
-  if (!scanLinesForAmount(signedOrFormattedRegex)) {
-    // Pass 2b: Fall back to bare 4+ digit amounts on non-account lines
-    scanLinesForAmount(bareNumberRegex);
+  // Scan in strict priority order: Currency-tagged -> Signed formatted -> Comma formatted -> Explicit-keyword bare
+  if (!scanLinesForAmount(currencyAmountRegex)) {
+    if (!scanLinesForAmount(signedFormattedRegex)) {
+      if (!scanLinesForAmount(commaFormattedRegex)) {
+        scanLinesForAmount(bareAmountRegex, true);
+      }
+    }
   }
 
   // Global direction check if still uncertain
   if (!detectedDirection) {
     if (incomeLineRegex.test(text) && !expenseLineRegex.test(text)) kind = 'income';
     else if (expenseLineRegex.test(text)) kind = 'expense';
+  }
+
+  if (txAmountToman <= 0) {
+    return rejected();
   }
 
   const defaultTitle =
@@ -291,6 +370,6 @@ export function parseIranianBankSms(rawText: string, sender = ''): ParsedBankSms
     category_id: null,
     title: defaultTitle,
     date_iso: getTodayIso(),
-    is_bank_transaction: txAmountToman > 0,
+    is_bank_transaction: true,
   };
 }

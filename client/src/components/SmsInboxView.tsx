@@ -388,7 +388,7 @@ export const SmsInboxView: React.FC<Props> = ({
                         >
                           <option value="income">💚 واریز</option>
                           <option value="expense">🔴 برداشت</option>
-                          <option value="transfer">🔄 انتقال بین حساب‌ها</option>
+                          <option value="transfer">🔄 واریز به خود (انتقال داخلی)</option>
                         </select>
                       </div>
 

@@ -983,7 +983,7 @@ function computePeriodTotals(txs: Transaction[]) {
     crypto_income_usd: Number(crypto_income_usd.toFixed(2)),
     crypto_expense_usd: Number(crypto_expense_usd.toFixed(2)),
     crypto_net_usd: Number((crypto_income_usd - crypto_expense_usd).toFixed(2)),
-    transaction_count: txs.length,
+    transaction_count: txs.filter((t) => t.kind !== 'transfer').length,
   };
 }
 

@@ -346,12 +346,14 @@ export function createApiRouter(): express.Router {
     res.json({ ok: true });
   });
 
-  // Export transactions as Excel (.xlsx) or CSV
+  // Export transactions as Excel (.xlsx) or CSV (excludes self-transfers by default)
   router.get('/transactions/export', (req, res) => {
     const format = req.query.format === 'csv' ? 'csv' : 'xlsx';
     const year = req.query.year ? Number(req.query.year) : undefined;
     const month = req.query.month ? Number(req.query.month) : undefined;
-    const txs = listTransactions({ jalali_year: year, jalali_month: month, limit: 2000 });
+    const includeTransfers = req.query.include_transfers === 'true';
+    const allTxs = listTransactions({ jalali_year: year, jalali_month: month, limit: 2000 });
+    const txs = includeTransfers ? allTxs : allTxs.filter((t) => t.kind !== 'transfer');
 
     const rows = txs.map((t) => ({
       'تاریخ شمسی': t.jalali_date,

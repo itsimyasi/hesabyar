@@ -208,7 +208,7 @@ export const SmartInputBar: React.FC<Props> = ({ accounts, categories, onSaved }
                   >
                     <option value="income" className="bg-slate-900">واریز/درآمد</option>
                     <option value="expense" className="bg-slate-900">برداشت/خرج</option>
-                    <option value="transfer" className="bg-slate-900">انتقال/تبدیل</option>
+                    <option value="transfer" className="bg-slate-900">واریز به خود</option>
                   </select>
                 </div>
 

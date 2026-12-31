@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Sun,
   Moon,
+  ArrowLeftRight,
 } from 'lucide-react';
 import type {
   Account,
@@ -41,6 +42,7 @@ import {
 import { api } from './api';
 import { DashboardView } from './components/DashboardView';
 import { TransactionsView } from './components/TransactionsView';
+import { SelfTransfersView } from './components/SelfTransfersView';
 import { AccountsView } from './components/AccountsView';
 import { AIAnalystView } from './components/AIAnalystView';
 import { DebtsView } from './components/DebtsView';
@@ -48,11 +50,12 @@ import { SmsInboxView } from './components/SmsInboxView';
 import { SettingsView } from './components/SettingsView';
 import { TransactionModal } from './components/TransactionModal';
 
-type TabKey = 'dashboard' | 'transactions' | 'sms' | 'accounts' | 'ai' | 'debts' | 'settings';
+type TabKey = 'dashboard' | 'transactions' | 'transfers' | 'sms' | 'accounts' | 'ai' | 'debts' | 'settings';
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: React.FC<{ className?: string }> }> = [
   { key: 'dashboard', label: 'داشبورد کلی', icon: LayoutDashboard },
   { key: 'transactions', label: 'تراکنش‌ها', icon: ReceiptText },
+  { key: 'transfers', label: 'واریز به خود', icon: ArrowLeftRight },
   { key: 'sms', label: 'پیامک‌های بانکی', icon: MessageSquareText },
   { key: 'accounts', label: 'حساب‌ها و ولت‌ها', icon: Wallet },
   { key: 'ai', label: 'تحلیل جمنای AI', icon: Sparkles },
@@ -71,7 +74,7 @@ export default function App() {
 
   const [tab, setTab] = useState<TabKey>(() => {
     const q = new URLSearchParams(window.location.search).get('tab') as TabKey | null;
-    const valid: TabKey[] = ['dashboard', 'transactions', 'sms', 'accounts', 'ai', 'debts', 'settings'];
+    const valid: TabKey[] = ['dashboard', 'transactions', 'transfers', 'sms', 'accounts', 'ai', 'debts', 'settings'];
     return q && valid.includes(q) ? q : 'dashboard';
   });
   const [year, setYear] = useState<number>(todayJ.jy);
@@ -538,6 +541,23 @@ export default function App() {
               onAdd={() => {
                 setEditingTx(null);
                 setModalKind('expense');
+                setModalOpen(true);
+              }}
+              onEdit={(tx) => {
+                setEditingTx(tx);
+                setModalOpen(true);
+              }}
+              onDelete={(id) => void handleDeleteTx(id)}
+            />
+          )}
+
+          {tab === 'transfers' && (
+            <SelfTransfersView
+              transactions={transactions}
+              accounts={accounts}
+              onAddTransfer={() => {
+                setEditingTx(null);
+                setModalKind('transfer');
                 setModalOpen(true);
               }}
               onEdit={(tx) => {

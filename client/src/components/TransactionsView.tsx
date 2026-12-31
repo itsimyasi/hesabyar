@@ -42,9 +42,11 @@ export const TransactionsView: React.FC<Props> = ({
 
   const filtered = useMemo(() => {
     return transactions.filter((t) => {
+      // Exclude self-transfers completely from the main transactions ledger
+      if (t.kind === 'transfer') return false;
       if (kind && t.kind !== kind) return false;
       if (scope && t.scope !== scope) return false;
-      if (accountId && t.account_id !== Number(accountId) && t.to_account_id !== Number(accountId)) {
+      if (accountId && t.account_id !== Number(accountId)) {
         return false;
       }
       if (categoryId && t.category_id !== Number(categoryId)) return false;
@@ -123,10 +125,9 @@ export const TransactionsView: React.FC<Props> = ({
           onChange={(e) => setKind(e.target.value as TransactionKind | '')}
           className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-200 outline-none"
         >
-          <option value="">همه نوع‌ها</option>
+          <option value="">همه (درآمد و هزینه)</option>
           <option value="income">فقط درآمدها</option>
           <option value="expense">فقط هزینه‌ها</option>
-          <option value="transfer">فقط انتقال/تبدیل</option>
         </select>
         <select
           value={scope}

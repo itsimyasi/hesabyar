@@ -474,13 +474,16 @@ export const DashboardView: React.FC<Props> = ({
             </button>
           </div>
 
-          {recentTransactions.length === 0 ? (
+          {recentTransactions.filter((tx) => tx.kind !== 'transfer').length === 0 ? (
             <div className="text-center py-10 text-slate-500 text-sm">
               هنوز تراکنشی برای این ماه ثبت نشده — از کادر هوشمند بالا اولین مورد رو بنویس! ✨
             </div>
           ) : (
             <div className="divide-y divide-slate-800/80">
-              {recentTransactions.slice(0, 8).map((tx) => (
+              {recentTransactions
+                .filter((tx) => tx.kind !== 'transfer')
+                .slice(0, 8)
+                .map((tx) => (
                 <div
                   key={tx.id}
                   className="py-2.5 flex items-center justify-between gap-3 hover:bg-slate-800/30 rounded-xl px-2 transition group"
