@@ -157,7 +157,7 @@ export const api = {
   getSmsInbox: (status?: string) =>
     request<SmsInboxItem[]>(status ? `/api/sms?status=${status}` : '/api/sms'),
   testSms: (text: string, sender?: string) =>
-    request<{ ok: boolean; duplicate: boolean; item: SmsInboxItem }>('/api/sms/test', {
+    request<{ ok: boolean; duplicate: boolean; skipped?: boolean; message?: string; item: SmsInboxItem | null }>('/api/sms/test', {
       method: 'POST',
       body: JSON.stringify({ text, sender }),
     }),

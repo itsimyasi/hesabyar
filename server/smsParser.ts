@@ -161,6 +161,24 @@ export function parseIranianBankSms(rawText: string, sender = ''): ParsedBankSms
   const bankName = detectBankName(sender, text);
   const matchedAccount = matchBankToAccount(accounts, bankName, sender, text);
 
+  // Immediately skip OTP / dynamic password / login code messages (unless they clearly contain deposit/withdrawal)
+  const otpRegex = /(?:رمز\s*(?:پویا|دوم|یکبار\s*مصرف|ورود)|کد\s*(?:تایید|ورود|فعالسازی|اعتبارسنجی)|محرمانه|otp|verification\s*code)/i;
+  const strongTxRegex = /(?:واریز|برداشت|مانده|موجودی|بستانکار|بدهکار|انتقال\s*وجه)/i;
+  if (otpRegex.test(text) && !strongTxRegex.test(text)) {
+    return {
+      bank_name: bankName,
+      kind: 'expense',
+      scope: 'personal',
+      amount_toman: 0,
+      reported_balance_toman: null,
+      account_id: matchedAccount?.id ?? null,
+      category_id: null,
+      title: '',
+      date_iso: getTodayIso(),
+      is_bank_transaction: false,
+    };
+  }
+
   // Split into lines so we never confuse "مانده/موجودی" with transaction amount
   const lines = text
     .split(/\r?\n/)

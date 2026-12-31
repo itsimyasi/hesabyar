@@ -76,6 +76,7 @@ export const SmsInboxView: React.FC<Props> = ({
   const [simSender, setSimSender] = useState('');
   const [simText, setSimText] = useState('');
   const [simLoading, setSimLoading] = useState(false);
+  const [simNotice, setSimNotice] = useState<string | null>(null);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:4000';
   const secret = settings?.sms_webhook_secret || '';
@@ -163,12 +164,17 @@ export const SmsInboxView: React.FC<Props> = ({
     if (!simText.trim()) return;
     setSimLoading(true);
     setError(null);
+    setSimNotice(null);
     try {
-      await api.testSms(simText.trim(), simSender.trim());
-      setSimText('');
-      setSimSender('');
-      setFilter('pending');
-      onRefresh();
+      const res = await api.testSms(simText.trim(), simSender.trim());
+      if (res.skipped) {
+        setSimNotice(res.message || 'این پیامک مبلغ تراکنش نداشت و خودکار فیلتر شد.');
+      } else {
+        setSimText('');
+        setSimSender('');
+        setFilter('pending');
+        onRefresh();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطا در شبیه‌سازی پیامک');
     } finally {
@@ -606,6 +612,12 @@ export const SmsInboxView: React.FC<Props> = ({
                 className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none resize-none"
               />
             </div>
+
+            {simNotice && (
+              <div className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-xl px-3 py-2">
+                {simNotice}
+              </div>
+            )}
 
             <button
               type="submit"

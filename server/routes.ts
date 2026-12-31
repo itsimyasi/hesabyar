@@ -589,11 +589,15 @@ export function createApiRouter(): express.Router {
   }
 
   async function ingestBankSms(rawText: string, sender: string) {
+    const parsed = parseIranianBankSms(rawText, sender);
+    // Ignore SMS messages that have no valid transaction amount (e.g. OTP, login alerts, ads)
+    if (!parsed.is_bank_transaction || parsed.amount_toman <= 0) {
+      return { item: null, duplicate: false, skipped: true };
+    }
     const dup = findRecentDuplicateSms(rawText);
     if (dup) {
-      return { item: dup, duplicate: true };
+      return { item: dup, duplicate: true, skipped: false };
     }
-    const parsed = parseIranianBankSms(rawText, sender);
     const item = createSmsInboxItem({
       sender,
       raw_text: rawText,
@@ -609,7 +613,7 @@ export function createApiRouter(): express.Router {
     });
     // Notify Telegram if bot is active (non-blocking)
     void telegramBot.notifyIncomingSms(item);
-    return { item, duplicate: false };
+    return { item, duplicate: false, skipped: false };
   }
 
   // Public Webhook for SMS Forwarder apps (secured by webhook secret token)
@@ -638,10 +642,18 @@ export function createApiRouter(): express.Router {
       return res.status(400).json({ error: 'متن پیامک خالی است.' });
     }
 
-    const { item, duplicate } = await ingestBankSms(rawText, sender);
+    const { item, duplicate, skipped } = await ingestBankSms(rawText, sender);
+    if (skipped) {
+      return res.status(200).json({
+        ok: true,
+        skipped: true,
+        reason: 'پیامک بدون مبلغ تراکنش (یا رمز پویا) بود و نادیده گرفته شد.',
+      });
+    }
     res.status(duplicate ? 200 : 201).json({
       ok: true,
       duplicate,
+      skipped: false,
       item,
     });
   });
@@ -657,8 +669,14 @@ export function createApiRouter(): express.Router {
     const rawText = String(req.body?.text || '').trim();
     const sender = String(req.body?.sender || '').trim();
     if (!rawText) return res.status(400).json({ error: 'متن پیامک تستی را وارد کنید.' });
-    const { item, duplicate } = await ingestBankSms(rawText, sender);
-    res.status(201).json({ ok: true, duplicate, item });
+    const { item, duplicate, skipped } = await ingestBankSms(rawText, sender);
+    res.status(skipped ? 200 : 201).json({
+      ok: true,
+      duplicate,
+      skipped,
+      message: skipped ? 'این پیامک مبلغ تراکنش نداشت (یا رمز پویا بود) و خودکار فیلتر شد.' : undefined,
+      item,
+    });
   });
 
   // Approve SMS -> create real transaction
